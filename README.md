@@ -6,7 +6,7 @@
 
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](./LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-5.13.0-success.svg)](./version.json)
+[![Version](https://img.shields.io/badge/version-5.13.1-success.svg)](./version.json)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#平台支持)
 [![Docs](https://img.shields.io/badge/docs-siwx--docs.vercel.app-175fe0.svg)](https://siwx-docs.vercel.app)
 
@@ -16,7 +16,7 @@
 
 > **上游致谢与开源协议说明**：本仓库基于优秀开源项目 **[ImUpXuu/SIWX](https://github.com/ImUpXuu/SIWX)** 二次开发，沿用 **[AGPL-3.0](./LICENSE)** 开源协议，保留全部原作者版权与免责声明。
 
-## 增强版亮点（v5.13.0）
+## 增强版亮点（v5.13.1）
 
 在上游完整能力的基础上，本版本新增以下本地原生体验与深度功能（全部 100% 本地只读，不上传任何隐私数据）：
 

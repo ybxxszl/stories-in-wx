@@ -336,7 +336,29 @@
   function listAccounts() { return window.__sxAccount ? window.__sxAccount.list() : []; }
   function setAccount(wxid, opts) { if (window.__sxAccount) window.__sxAccount.set(wxid, opts); }
 
-  window.SX = { esc, timeStr, fmtTs, fmtDate, fmtListTs, fetchJSON, startJob, renderLog, go,
+  /* 阅读位置按账号分开。仅用短标识匹配，不在位置记录里存账号原文、会话名或消息。
+   * 这是便于查找的本地索引，不是加密。 */
+  function viewTag(input) {
+    let a = 0x811c9dc5, b = 0x9e3779b9;
+    for (const c of String(input)) {
+      const code = c.codePointAt(0);
+      a = Math.imul(a ^ code, 16777619);
+      b = Math.imul(b ^ code, 2246822519);
+    }
+    return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36);
+  }
+  function viewState(account, field, next) {
+    if (!account) return null;
+    const key = 'siwx-reading-v1:' + viewTag(account) + ':' + field;
+    try {
+      if (next === undefined) return JSON.parse(localStorage.getItem(key) || 'null');
+      if (next === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(next));
+    } catch { /* 存储不可用、已满或内容损坏时按普通启动处理 */ }
+    return null;
+  }
+
+  window.SX = { viewTag, viewState, esc, timeStr, fmtTs, fmtDate, fmtListTs, fetchJSON, startJob, renderLog, go,
                 setupDone, setSetupDone, imgFallback, openPath,
                 renderNodes, copyText, toast, getAccount, listAccounts, setAccount,
                 /* 朋友圈卡片等页面级链接也要过同一份 scheme 白名单（P2-1） */

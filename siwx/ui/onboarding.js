@@ -808,7 +808,7 @@ function runExtract() {
  * 提取成功后、进入主界面前的一屏总览：各页职责一句话 + 导出核心动线。
  * 提取成功即配置完成，所以进屏时就写 siwx-setup-done——用户哪怕在本屏
  * 直接关掉标签页，下次启动也不会被重新拉回完整向导（finish 里会再写
- * 一次，幂等）。首次进入主界面后壳层会接着放一轮分步导览（app.js），
+ * 一次，幂等）。分步导览保留在侧栏（app.js），
  * 侧栏也有常驻「使用导览」入口可重看。 */
 function showNextSteps() {
   state.screen = 'next';
@@ -833,7 +833,7 @@ function showNextSteps() {
     <div class="ob-next-flow">
       <div class="ob-next-flow-title">最重要的一条动线 —— 导出</div>
       <div class="ob-next-steps">选会话 <i>→</i> 配置格式 <i>→</i> 开始导出 <i>→</i> 完成后点「📂 打开目录」</div>
-      <p class="dim">进入主界面后会有一轮高亮导览带你认一遍入口；忘了也可以随时点侧栏的「使用导览」重看。</p>
+      <p class="dim">可随时从侧栏打开「使用导览」，按需查看各处功能。</p>
     </div>
     <div class="ob-actions">
       <button class="btn btn-primary" id="ob-enter">进入主界面 →</button>

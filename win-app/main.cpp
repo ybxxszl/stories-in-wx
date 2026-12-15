@@ -82,6 +82,7 @@ constexpr ULONGLONG kBackendStartTimeoutMs = 25000;
 
 constexpr UINT kMsgBackendReady = WM_APP + 101;
 constexpr UINT kMsgBackendProbeDone = WM_APP + 102;
+constexpr UINT kMsgCheckWorkArea = WM_APP + 103;
 
 // 兼容不同版本 Windows SDK 的 DWM 属性常量
 constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
@@ -1893,16 +1894,39 @@ private:
                 return 0;
             }
 
+            case WM_DISPLAYCHANGE:
+            case WM_SETTINGCHANGE:
+                // 等系统应用新的显示器布局或任务栏位置后再检查普通窗口。
+                if (msg == WM_DISPLAYCHANGE || wParam == SPI_SETWORKAREA) {
+                    PostMessageW(hwnd, kMsgCheckWorkArea, 0, 0);
+                }
+                break;
+
+            case kMsgCheckWorkArea: {
+                RECT previous{};
+                if (!IsIconic(hwnd) && !IsZoomed(hwnd) && GetWindowRect(hwnd, &previous)) {
+                    const RECT fit = ClampRectToMonitor(previous);
+                    if (!EqualRect(&fit, &previous)) {
+                        SetWindowPos(hwnd, nullptr, fit.left, fit.top,
+                                     fit.right - fit.left, fit.bottom - fit.top,
+                                     SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+                return 0;
+            }
+
             case WM_DPICHANGED: {
                 const auto* suggested = reinterpret_cast<const RECT*>(lParam);
                 if (suggested) {
+                    const RECT fit = IsZoomed(hwnd) || IsIconic(hwnd)
+                        ? *suggested : ClampRectToMonitor(*suggested);
                     SetWindowPos(
                         hwnd,
                         nullptr,
-                        suggested->left,
-                        suggested->top,
-                        suggested->right - suggested->left,
-                        suggested->bottom - suggested->top,
+                        fit.left,
+                        fit.top,
+                        fit.right - fit.left,
+                        fit.bottom - fit.top,
                         SWP_NOZORDER | SWP_NOACTIVATE);
                     ResizeWebView();
                 }

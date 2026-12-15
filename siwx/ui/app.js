@@ -12,7 +12,8 @@
   const PAGES_BUILTIN = ['chat', 'contacts', 'sns', 'fav', 'stats', 'pay', 'ai', 'daily', 'export', 'backup', 'cloud', 'mcp', 'logs', 'settings'];
   // 静态资源缓存戳（同时作为页面模块的 ?v=）。改了 ui/ 下的 js/css 就 +1，
   // 并同步 siwx/ui/index.html 的 /common.js?v= 与 /app.js?v=（tests/test_version_sync.py 断言两者一致）。
-  const UI_VERSION = '2026121001';
+  const UI_VERSION = '2026121502';
+  if (!window.SX || !window.Vue) return; // index.html 保留原窗口的重载入口
   // 免责声明条款版本：条款有实质更新时改此值，控制台会要求重新确认
   const DISCLAIMER_VERSION = '20260925';
 
@@ -70,9 +71,34 @@
     return pluginPages.find(p => p.id === name) || null;
   }
 
+  // 只续读浏览页，不主动进入向导、插件或任务页。
+  const READ_PAGES = new Set(['chat', 'contacts', 'sns', 'fav', 'stats']);
+  const pageTemplates = new Map();
+  async function pageText(name, url) {
+    // 只复用内置静态模板。插件页面及账号数据均不进入缓存。
+    if (pageTemplates.has(url)) return pageTemplates.get(url);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      if (PAGES_BUILTIN.includes(name) && url.startsWith('/pages/')) {
+        if (!text.trim()) throw new Error('页面内容为空');
+        pageTemplates.set(url, text);
+      }
+      return text;
+    } catch (err) {
+      if (ctrl.signal.aborted) throw new Error('等待页面响应超时');
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function defaultRoute() {
     // 首启引导由全屏向导（onboarding.js）承担，不再有引导路由页
-    return 'chat';
+    const previous = SX.viewState(account, 'page');
+    return READ_PAGES.has(previous) && !findPage(previous) ? previous : 'chat';
   }
 
   function ensureCss(href) {
@@ -82,6 +108,7 @@
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = key;
+    link.onerror = () => { delete loadedCss[key]; link.remove(); };
     document.head.appendChild(link);
   }
 
@@ -258,8 +285,27 @@
 
   let navSeq = 0;                  // 路由代数守卫：快速连点菜单时旧导航作废
 
+  function unmountPage() {
+    const previous = current;
+    current = null;
+    try { previous?.mod?.destroy?.(); } catch (e) { /* 不阻塞切页 */ }
+  }
+
+  function showPageError(view, title, err, seq) {
+    if (seq !== navSeq) return;
+    unmountPage();
+    view.innerHTML = '<div class="card" role="alert"><h2></h2><p class="dim"></p>' +
+      '<button class="btn btn-primary" id="sx-page-retry" type="button">重试当前页</button></div>';
+    view.querySelector('h2').textContent = title;
+    view.querySelector('p').textContent = String(err?.message || err);
+    view.querySelector('button').addEventListener('click', () => {
+      if (seq === navSeq) navigate();
+    });
+  }
+
+  let shellReady = false;
   async function navigate() {
-    if (overlayOpen) return;                 // 免责声明弹层打开期间冻结导航
+    if (!shellReady || overlayOpen) return; // 首启、条款检查和弹层期间冻结导航
     const seq = ++navSeq;
     let name = currentPageName();
     if (!allPages().includes(name)) {
@@ -274,22 +320,16 @@
     // 取页期间旧内容还在，塞入瞬间白屏——这是「切页生硬」的来源之一
     let html;
     try {
-      const res = await fetch(`${base.html}?v=${UI_VERSION}`);
-      if (!res.ok) throw new Error(`页面加载失败 (${res.status})`);
-      html = await res.text();
+      html = await pageText(name, `${base.html}?v=${UI_VERSION}`);
     } catch (e) {
-      if (seq !== navSeq) return;
-      view.innerHTML = `<div class="card"><h2>页面加载失败</h2><p class="dim">${e.message}</p></div>`;
+      showPageError(view, '页面加载失败', e, seq);
       return;
     }
     if (seq !== navSeq) return;              // 取页期间用户又点了别的页面
     ensureCss(base.css);
     const doSwap = () => {
       if (seq !== navSeq) return;            // 视图过渡期间又发起了新导航
-      if (current && current.mod && current.mod.destroy) {
-        try { current.mod.destroy(); } catch (e) { /* 忽略 */ }
-      }
-      current = null;
+      unmountPage();
       view.innerHTML = html;
       adaptShortcutsInDom(view);
     };
@@ -317,10 +357,11 @@
       if (seq !== navSeq) return;            // 模块加载期间导航已切换
       current = { name, mod };
       if (mod.init) await mod.init(view);
+      if (seq !== navSeq) return;
+      if (READ_PAGES.has(name) && !findPage(name)) SX.viewState(account, 'page', name);
       adaptShortcutsInDom(view);
     } catch (e) {
-      view.insertAdjacentHTML('beforeend',
-        `<div class="card"><h2>页面脚本错误</h2><p class="dim">${e.message}</p></div>`);
+      showPageError(view, '页面脚本错误', e, seq);
     }
   }
 
@@ -630,9 +671,6 @@
               }
               if (currentPageName() !== 'chat') location.hash = '#/chat';
               else navigate();
-              // 本次向导真正完成了配置（first 完整向导 / 跳过后的续跑）：
-              // 首次进入主界面放一轮分步导览（看过或跳过即不再自动弹）
-              if (!done && !tourDone()) maybeStartTour(true);
             } else {
               navigate();          // 关闭向导后刷新当前页（账号列表可能已变化）
             }
@@ -804,13 +842,12 @@
     loadBody();
   }
 
-  /* ── 首进导览（分步遮罩，壳层组件；审计 §2.5：核心用法链零覆盖）──
+  /* ── 使用导览（分步遮罩，壳层组件）──
    * 半透明遮罩挖孔高亮目标元素 + 说明气泡；每步「下一步 / 跳过」，Esc 退出。
-   * 看完或跳过都写 siwx-tour-done：自动播放只出现一次；侧栏常驻
+   * 仅从侧栏手动打开，避免完成首次设置后强行切换到导出页。侧栏常驻
    * 「使用导览」入口对所有人（含跳过过引导的用户与老用户）可重看。
    * 目标元素不在当前页（如导出页的开始按钮）时先导航过去等它出现；等不到
    * 就退化高亮侧栏对应菜单项，再不行气泡居中——导览绝不因元素变动报错卡死。 */
-  const TOUR_DONE_KEY = 'siwx-tour-done';
   const TOUR_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.5 2.5 0 1 1 3.9 2.1c-.8.5-1.4 1-1.4 1.9"/><path d="M12 17h.01"/></svg>';
 
   const TOUR_STEPS = [
@@ -828,8 +865,6 @@
       text: '忘了怎么用？点侧栏的「使用导览」随时重看本轮导览。' },
   ];
 
-  function tourDone() { return localStorage.getItem(TOUR_DONE_KEY) === '1'; }
-  function markTourDone() { localStorage.setItem(TOUR_DONE_KEY, '1'); }
 
   function tourElVisible(el) {
     return !!el && !!el.getBoundingClientRect && el.getBoundingClientRect().width > 0;
@@ -960,20 +995,11 @@
 
   function tourClose() {
     if (!tour) return;
-    markTourDone();                           // 看完/跳过都记一次，不再自动弹
     document.removeEventListener('keydown', tour.onKey, true);
     window.removeEventListener('resize', tour.onMove);
     document.removeEventListener('scroll', tour.onMove, true);
     tour.root.remove();
     tour = null;
-  }
-
-  /* 自动播放门槛：配置完成 + 非跳过用户 + 从未看过。跳过过引导的用户可能
-   * 还没有可用数据，不自动放；老用户升级后首次进入主界面放一次。 */
-  function maybeStartTour(auto) {
-    if (overlayOpen || tour) return;
-    if (auto && (tourDone() || setupSkipped() || !SX.setupDone())) return;
-    tourStart();
   }
 
   /* 侧栏常驻「使用导览」入口：新用户、跳过过引导的用户与老用户都能重看 */
@@ -1209,10 +1235,17 @@
   sideStatus();
   sideJob();
   initAutoUpdateWatcher();
-  setInterval(() => { sideStatus(); sideJob(); }, 5000);
-  // 窗口恢复可见且此前处于离线状态时，立即静默复探一次实现自动恢复
+  let statusTimer = null;
+  function syncWindowTimer() {
+    clearInterval(statusTimer);
+    statusTimer = document.hidden ? null : setInterval(() => {
+      sideStatus(); sideJob();
+    }, 5000);
+  }
+  syncWindowTimer();
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && isBackendOffline) { sideStatus(true); sideJob(true); }
+    syncWindowTimer();
+    if (!document.hidden) { sideStatus(true); sideJob(true); }
   });
   window.addEventListener('focus', () => {
     if (!document.hidden && isBackendOffline) { sideStatus(true); sideJob(true); }
@@ -1221,9 +1254,9 @@
   /* 启动顺序：账号 → 插件菜单 → 首启向导 / 跳过续跑 / 条款更新确认 / 路由。
    * 首启（未完成配置）由全屏向导接管；跳过过引导的用户放行进主界面排障，
    * 但条款门禁照常生效，且侧栏常驻「引导未完成」续跑入口；条款版本更新时
-   * 对老用户补一次声明确认；配置完成且未看过导览时，进入主界面放一轮
-   * 分步导览（看完/跳过写 siwx-tour-done，只出现一次）。 */
-  loadAccounts().finally(() => {
+   * 对老用户补一次声明确认；使用导览由用户按需开启。 */
+  loadAccounts().then(() => {
+    shellReady = true;
     loadPluginMenu();
     if (!SX.setupDone()) {
       if (setupSkipped()) {
@@ -1237,7 +1270,7 @@
       openDisclaimer('gate');
     } else {
       navigate();
-      maybeStartTour(true);       // 老用户升级后首次进入：一次性分步导览
     }
+    window.dispatchEvent(new Event('sx-shell-ready'));
   });
 })();

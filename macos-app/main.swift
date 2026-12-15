@@ -86,15 +86,15 @@ final class SplashView: NSView {
             : NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.957, alpha: 1.0)).cgColor
     }
 
-    func setStatus(_ text: String, failed: Bool = false) {
+    func setStatus(_ text: String, failed: Bool = false, buttonTitle: String = "重试连接") {
         statusLabel.stringValue = text
+        retryButton.title = buttonTitle
         spinner.isHidden = failed
         if failed { spinner.stopAnimation(nil) } else { spinner.startAnimation(nil) }
         retryButton.isHidden = !failed
     }
 
     @objc private func handleRetry() {
-        setStatus("正在重新唤醒本地服务…", failed: false)
         onRetry?()
     }
 }
@@ -151,6 +151,18 @@ func findPreferredLoopbackPort() -> UInt16 {
     return nameOk ? UInt16(bigEndian: bound.sin_port) : 18799
 }
 
+// 仅使用可见工作区：预留菜单栏与 Dock，绝不假设主屏原点为 (0,0)。
+func fitDesktopWindow(_ frame: NSRect, in work: NSRect) -> NSRect {
+    guard !work.isEmpty else { return frame }
+    let w = min(work.width, max(920, frame.width))
+    let h = min(work.height, max(620, frame.height))
+    if !frame.intersects(work) {
+        return NSRect(x: work.midX - w / 2, y: work.midY - h / 2, width: w, height: h)
+    }
+    return NSRect(x: min(max(frame.minX, work.minX), work.maxX - w),
+                  y: min(max(frame.minY, work.minY), work.maxY - h), width: w, height: h)
+}
+
 // ── 主应用代理：管理原生窗口、Python 后端进程、菜单、主题与下载 ───────────
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate
@@ -163,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var serverPort: UInt16 = 18799
     private var pageZoom: CGFloat = 1.0
     private var hasLoadedMainUI = false
+    private var pageNeedsRetry = false
     private var hasInitializedUI = false
     private var pollTimer: Timer?
     private var pollDeadline: Date = Date()
@@ -195,12 +208,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     // 防止 macOS 在窗口初始化前就投递 reopen 事件导致空指针闪退
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
+        if !flag || window?.isMiniaturized == true {
             ensureWindowReady()
+            if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+            fitWindowToScreen()
             window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
         return true
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        fitWindowToScreen()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        fitWindowToScreen()
+    }
+
+    private func fitWindowToScreen() {
+        guard let win = window, !win.isMiniaturized, !win.styleMask.contains(.fullScreen),
+              let work = (win.screen ?? NSScreen.main)?.visibleFrame, !work.isEmpty else { return }
+        let target = fitDesktopWindow(win.frame, in: work)
+        win.minSize = NSSize(width: min(920, work.width), height: min(620, work.height))
+        if target != win.frame { win.setFrame(target, display: true) }
     }
 
     private func ensureWindowReady() {
@@ -314,13 +345,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         win.title = "微信记忆 · Stories in WX"
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.minSize = NSSize(width: 920, height: 620)
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.center()
         win.setFrameAutosaveName("StoriesInWXMainWindow")
         win.backgroundColor = NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.957, alpha: 1.0)
         window = win
+        fitWindowToScreen()
 
         let container = NSView(frame: win.contentView?.bounds ?? initialRect)
         container.autoresizingMask = [.width, .height]
@@ -410,8 +441,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let splash = SplashView(frame: container.bounds)
         splash.autoresizingMask = [.width, .height]
         splash.onRetry = { [weak self] in
-            self?.stopBackend()
-            self?.startBackendAndWait()
+            guard let self = self else { return }
+            if self.pageNeedsRetry {
+                self.splashView?.setStatus("正在重新载入界面…")
+                self.webView?.load(URLRequest(url: self.baseURL))
+                return
+            }
+            self.splashView?.setStatus("正在重新唤醒本地服务…")
+            self.stopBackend()
+            self.startBackendAndWait()
         }
         container.addSubview(splash)
         splashView = splash
@@ -522,15 +560,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     // ── WKNavigationDelegate ─────────────────────────────────────────────
+    // 页面进程与本地服务独立。只重载界面，避免影响正在进行的导出等任务。
+    private func showPageRetry(_ text: String) {
+        pageNeedsRetry = true
+        splashView?.isHidden = false
+        splashView?.alphaValue = 1
+        splashView?.setStatus(text, failed: true, buttonTitle: "重新载入界面")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        showPageRetry("显示界面的进程已退出。可以重新载入当前窗口。")
+    }
+
+    private func handleInitialLoadFailure(_ error: Error) {
+        guard !hasLoadedMainUI || pageNeedsRetry else { return }
+        let failure = error as NSError
+        // 忽略导航被替换、取消或转成系统下载的通知。
+        if failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled { return }
+        if failure.domain == "WebKitErrorDomain" && failure.code == 102 { return }
+        showPageRetry("界面未能载入。请稍后重试。")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        handleInitialLoadFailure(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleInitialLoadFailure(error)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !hasLoadedMainUI {
+        if !hasLoadedMainUI || pageNeedsRetry {
+            let firstLoad = !hasLoadedMainUI
+            pageNeedsRetry = false
             hasLoadedMainUI = true
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.26
                 splashView?.animator().alphaValue = 0
             }, completionHandler: { [weak self] in
-                self?.splashView?.isHidden = true
-                self?.checkWeChatDirectoryPermission()
+                guard let self = self else { return }
+                if self.pageNeedsRetry { self.splashView?.alphaValue = 1; return }
+                self.splashView?.isHidden = true
+                if firstLoad { self.checkWeChatDirectoryPermission() }
             })
         }
     }

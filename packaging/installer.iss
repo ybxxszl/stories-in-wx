@@ -1,9 +1,9 @@
 ﻿; Stories in WX — Windows 用户态免 UAC 一键安装脚本（Inno Setup 6）
 ; 支持覆盖升级、静默自动更新（/VERYSILENT /SUPPRESSMSGBOXES /NORESTART）、
-; 自动关闭旧实例、AppUserModelID 通知注册及卸载时保护用户本地数据。
+; 使用系统文件占用提示、AppUserModelID 通知注册及卸载时保护用户本地数据。
 
 #ifndef AppVersion
-  #define AppVersion "5.13.0"
+  #define AppVersion "5.13.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\StoriesInWX"
@@ -54,6 +54,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 #endif
+; 仅协调实际占用 {app} 待更新文件的进程（静默更新时同样确保无窗口后端安全退出，不按映像名误杀其他便携副本）
 CloseApplications=force
 CloseApplicationsFilter={#AppExeName},{#BackendExeName}
 RestartApplications=no
@@ -95,10 +96,7 @@ Filename: "{app}\{#AppExeName}"; Description: "立即启动 {#AppName}"; Flags: 
 ; 应用内静默更新（/VERYSILENT）完成后自动拉起新版客户端；外部脚本如需自行控制启动可传 /NORELAUNCH 抑制
 Filename: "{app}\{#AppExeName}"; Flags: nowait skipifnotsilent; Check: ShouldRelaunchSilent
 
-[UninstallDelete]
-; 卸载时仅清安装目录内运行期产生的字节码缓存；默认保留 %LOCALAPPDATA%\stories-in-wx 用户数据
-Type: filesandordirs; Name: "{app}\siwx-backend"
-
+; 卸载按安装清单删除程序文件，保留用户额外放入的文件。
 [Code]
 function ShouldRelaunchSilent(): Boolean;
 var
@@ -115,31 +113,23 @@ begin
   end;
 end;
 
-procedure StopRunningStoriesInWX();
-var
-  ResultCode: Integer;
+function InitializeUninstall(): Boolean;
 begin
-  // 覆盖升级或卸载前安全关闭正在运行的壳进程与后端进程，避免文件占用锁
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#BackendExeName} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(400);
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-begin
-  StopRunningStoriesInWX();
-  Result := '';
+  Result := False;
+  while CheckForMutexes('Local\StoriesInWX_NativeShell_Mutex') do
+  begin
+    if UninstallSilent then Exit;
+    if MsgBox('请等当前任务完成并退出 {#AppShortName}，再点「重试」继续卸载。',
+              mbInformation, MB_RETRYCANCEL) <> IDRETRY then Exit;
+  end;
+  Result := True;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
 begin
-  if CurUninstallStep = usUninstall then
-  begin
-    StopRunningStoriesInWX();
-  end
-  else if CurUninstallStep = usPostUninstall then
+  if CurUninstallStep = usPostUninstall then
   begin
     // 仅在交互卸载时询问是否删除用户数据，静默卸载绝不误删用户微信备份与密钥库
     if not UninstallSilent then
@@ -147,11 +137,16 @@ begin
       DataDir := ExpandConstant('{localappdata}\stories-in-wx');
       if DirExists(DataDir) then
       begin
-        if MsgBox('是否同时删除本地缓存、日志与配置目录？' + #13#10 + DataDir + #13#10#13#10 +
-                  '（选择「否」将保留您的密钥库与导出数据，重装后可直接沿用）',
+        if MsgBox('应用已卸载。是否同时永久删除以下目录中的所有文件？' + #13#10 + DataDir + #13#10#13#10 +
+                  '其中可能包括备份、导出文件、密钥库和配置。选择「否」保留数据，方便以后重装。',
                   mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         begin
-          DelTree(DataDir, True, True, True);
+          if MsgBox('删除后无法撤销。确认已备份所需文件，并永久删除该目录？' + #13#10 + DataDir,
+                    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+          begin
+            if not DelTree(DataDir, True, True, True) then
+              MsgBox('部分文件未删除，请检查目录：' + #13#10 + DataDir, mbInformation, MB_OK);
+          end;
         end;
       end;
     end;

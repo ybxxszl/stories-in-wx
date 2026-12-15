@@ -67,7 +67,75 @@ function el(id) { return document.getElementById(id); }
 
 /** 页面存活哨兵：视图被下一次导航换掉后，仍在飞的异步回调必须就此止步，
  *  否则对已卸载元素 el(...).innerHTML 赋值会抛 null 错误（app.js 兜底横幅）。 */
-function gone() { return !document.getElementById('chat-wrap'); }
+let disposed = false;
+let positionTimer = null;
+let restoring = null;
+function gone() { return disposed || !document.getElementById('chat-wrap'); }
+
+function savePosition() {
+  if (gone() || !currentChat || restoring === currentChat || filterActive || !loadedMessages.length) return;
+  const box = el('c-msgs');
+  if (!box?.clientHeight || !el('chat-wrap')?.classList.contains('open')) return;
+  const view = { session: SX.viewTag(currentChat.username) };
+  // 在末尾时，下次直接看最新消息；其余位置记录首条可见消息和其后一个窗口边界。
+  // 边界留出下文，恢复时一次请求即可把锚点放回视口顶部。
+  if (hasNewer || box.scrollHeight - box.scrollTop - box.clientHeight >= 10) {
+    const edge = box.getBoundingClientRect().top;
+    const rows = box.querySelectorAll('.m-row[data-ts]');
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (rows[mid].getBoundingClientRect().bottom <= edge) lo = mid + 1;
+      else hi = mid;
+    }
+    const row = rows[lo];
+    if (!row) return;
+    view.at = Number(row.dataset.ts);
+    view.before = Number(rows[Math.min(lo + 32, rows.length - 1)].dataset.ts) + 1;
+    view.anchor = SX.viewTag(row.dataset.key);
+    view.delta = Math.round(row.getBoundingClientRect().top - edge);
+  }
+  SX.viewState(account, 'chat', view);
+}
+
+function rememberSoon() {
+  clearTimeout(positionTimer);
+  positionTimer = setTimeout(savePosition, 220);
+}
+
+async function continueReading() {
+  const last = SX.viewState(account, 'chat');
+  if (!last || !last.session || currentChat || gone()) return;
+  const item = sessions.find(s => SX.viewTag(s.username) === last.session);
+  if (!item) return;
+  if (isOfficial(item)) officialOpen = true;
+  else if (item.is_folded) foldedOpen = true;
+  const hasAnchor = Number.isSafeInteger(last.at) && last.at > 0 &&
+    Number.isSafeInteger(last.before) && last.before > last.at && last.before < 1e11;
+  restoring = item;
+  try {
+    await openChat(item, hasAnchor ? last.before : 0);
+    if (gone() || currentChat !== item || filterActive) return;
+    renderSessions(el('c-search').value);
+    el('c-sessions')?.querySelector('.sess.sel')?.scrollIntoView({ block: 'nearest' });
+    if (!hasAnchor) return;
+    const box = el('c-msgs');
+    const rows = [...box.querySelectorAll('.m-row[data-ts]')];
+    const row = rows.find(n => Number(n.dataset.ts) === last.at && SX.viewTag(n.dataset.key) === last.anchor)
+      || rows.find(n => Number(n.dataset.ts) >= last.at);
+    if (!row) {
+      // 归档已更换，原来的时间段不再存在。
+      if (box.querySelector('.c-tip, .m-row')) await loadMessages(true, { stick: true });
+      return;
+    }
+    const offset = Number.isFinite(last.delta) ? Math.min(60, Math.max(-row.offsetHeight, last.delta)) : 0;
+    const prev = box.style.scrollBehavior;
+    box.style.scrollBehavior = 'auto';
+    box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - offset;
+    box.style.scrollBehavior = prev;
+  } finally { restoring = null; }
+}
+
 
 const EMPTY_CTA = '<div class="c-empty">还没有解密产物<br>' +
   '<button class="btn btn-primary" id="c-go-guide" type="button">去添加账号</button></div>';
@@ -105,7 +173,10 @@ async function init() {
   }
 
   el('c-search').addEventListener('input', () => renderSessions(el('c-search').value));
-  el('c-back').addEventListener('click', () => el('chat-wrap').classList.remove('open'));
+  el('c-back').addEventListener('click', () => {
+    el('chat-wrap').classList.remove('open');
+    SX.viewState(account, 'chat', null);
+  });
   el('c-refresh').addEventListener('click', async () => {
     const btn = el('c-refresh');
     btn.disabled = true;
@@ -478,13 +549,17 @@ async function init() {
   });
   bindFilterBar();
 
-  await loadFaces();
-  await loadSessions();
+  // 表情表和会话列表相互独立。导航期间不要把旧监听器绑到新页面。
+  await Promise.all([loadFaces(), loadSessions()]);
+  if (gone()) return;
+  window.addEventListener('pagehide', savePosition);
+  el('c-msgs').addEventListener('scroll', rememberSoon, { passive: true });
   startLiveSync();
 
   // 检查是否由 AI 助手等页面带着原话溯源目标跳转过来
   try {
     const raw = sessionStorage.getItem('siwx-chat-jump');
+    if (!raw) await continueReading();
     if (raw) {
       sessionStorage.removeItem('siwx-chat-jump');
       const jp = JSON.parse(raw);
@@ -636,8 +711,9 @@ function renderSessions(kw) {
   });
 }
 
-async function openChat(s) {
+async function openChat(s, before = 0) {
   currentChat = s;
+  clearTimeout(positionTimer);
   earliest = 0;
   earliestId = 0;
   hasMore = false;
@@ -679,9 +755,11 @@ async function openChat(s) {
     loadGroupMembersForCurrent().catch(() => {});
   }
   try {
-    await Promise.all([loadMessages(true, { stick: true }), loadTimeline()]);
+    const messages = before ? loadMessages(true, { before }) : loadMessages(true, { stick: true });
+    await Promise.all([messages, loadTimeline()]);
+    if (!gone() && currentChat === s && restoring !== s) rememberSoon();
   } catch (e) {
-    if (gone()) return;
+    if (gone() || currentChat !== s) return;
     el('c-msgs').innerHTML = `<div class="c-empty">加载失败：${esc(e.message)}<br>` +
       '<button class="btn" id="c-msgs-retry" type="button">重试</button></div>';
     el('c-msgs-retry')?.addEventListener('click', () => openChat(s));
@@ -3152,6 +3230,12 @@ async function onNewAlertCaptured() {
 }
 
 export function destroy() {
+  clearTimeout(positionTimer);
+  window.removeEventListener('pagehide', savePosition);
+  el('c-msgs')?.removeEventListener('scroll', rememberSoon);
+  savePosition();
+  disposed = true;
+  loadSeq++;
   closeChatLightbox();
   stopLiveSync();
   stopBottomFollow();
