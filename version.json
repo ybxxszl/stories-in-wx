@@ -1,7 +1,7 @@
 {
   "version": "5.13.1",
-  "released_at": "2026-12-15",
-  "notes": "- **按账号断点续读聊天位置**：重新打开软件自动恢复上次浏览页、会话与具体某条消息的滚动位置（期间新增上百条消息也能精准对齐），且本地仅保存哈希短标识，绝不存储微信号、会话名或聊天正文。\n- **防白屏启动兜底与切页原地重试**：启动脚本缺失或加载超时时可在原窗口一键重载；切页模板或脚本异常支持原页重试；内置静态模板复用加速切页；窗口隐藏时自动暂停后台轮询更省电；取消首次强弹分步导览（保留侧栏手动入口）。\n- **Windows / macOS 原生窗口跨屏与 DPI 动态适配**：Windows 原生 WebView2 壳监听分辨率、任务栏与 DPI 变更实时将窗口夹回可见工作区；macOS 原生壳支持外接屏切换与还原对齐工作区，并在 WKWebView 渲染进程退出时可单独重载界面而不中断导出等后端任务。\n- **Windows 卸载防误删数据加固**：卸载前自动检测运行中的原生窗口并提醒先退出；默认保留用户本地备份与密钥库目录，删除需两次明确确认。\n\n- **Windows 推荐安装**：下载 `StoriesInWX-v5.13.1-windows-x64-setup.exe` 双击免管理员权限一键安装（覆盖升级保留全部本地数据）。\n- **Windows 绿色便携**：下载 `StoriesInWX-v5.13.1-windows-x64-portable.zip` 解压后双击 `StoriesInWX.exe` 即可运行。\n- **macOS (Apple Silicon)**：下载 `stories-in-wx-v5.13.1-macos.dmg` 拖入「应用程序」即可。",
+  "date": "2026-12-15 07:38:19",
+  "notes": "v5.13.1 桌面端体验与跨屏稳定性优化",
   "assets": {
     "windows": "https://github.com/245678000000/stories-in-wx/releases/download/v5.13.1/StoriesInWX-v5.13.1-windows-x64-setup.exe",
     "windows_setup": "https://github.com/245678000000/stories-in-wx/releases/download/v5.13.1/StoriesInWX-v5.13.1-windows-x64-setup.exe",
@@ -9,5 +9,8 @@
     "macos_dmg": "https://github.com/245678000000/stories-in-wx/releases/download/v5.13.1/stories-in-wx-v5.13.1-macos.dmg"
   },
   "sha256": "https://github.com/245678000000/stories-in-wx/releases/download/v5.13.1/SHA256SUMS.txt",
-  "min_compatible": "5.0.0"
+  "update_scripts": {
+    "windows": "https://raw.gh.1s.fan/245678000000/stories-in-wx/main/scripts/update_win.bat",
+    "macos": "https://raw.gh.1s.fan/245678000000/stories-in-wx/main/scripts/update_mac.sh"
+  }
 }
