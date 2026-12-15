@@ -6,7 +6,8 @@ import mimetypes
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
-from playwright.sync_api import sync_playwright
+# 独立浏览器回归脚本，不作为 pytest 默认单元测试收集
+__test__ = False
 
 UI = Path(__file__).resolve().parents[1] / 'siwx/ui'
 SITE = 'https://desktop-fixture.invalid/'
@@ -214,6 +215,7 @@ def run(browser, output, baseline=None):
 
 
 if __name__ == '__main__':
+    from playwright.sync_api import sync_playwright
     parser = argparse.ArgumentParser()
     parser.add_argument('--channel', default='chrome')
     parser.add_argument('--output', type=Path)
