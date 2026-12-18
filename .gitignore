@@ -51,3 +51,6 @@ stories-in-wx/
 # macOS 原生壳编译二进制与临时图标中间目录（仅保留源码与最终 icns）
 macos-app/StoriesInWX
 macos-app/AppIcon.iconset/
+
+# 工作区助手本地记忆与元数据（含本地私有分析）
+.workbuddy/

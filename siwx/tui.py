@@ -243,8 +243,11 @@ def make_status_bar(getter) -> Text:
     return t
 
 
-def run_live_status(getter, on_start):
-    """常驻状态栏：后台线程 + ANSI 转义码，Windows cmd 可靠。"""
+def run_live_status(getter, on_start, should_stop=None):
+    """常驻状态栏：后台线程 + ANSI 转义码，Windows cmd 可靠。
+
+    should_stop: 可选回调，返回 True 时退出循环（如后台 WSGI 服务线程已死亡）。
+    """
     import os
     import sys
     import threading
@@ -295,7 +298,10 @@ def run_live_status(getter, on_start):
 
     try:
         while True:
+            if should_stop is not None and should_stop():
+                break
             time.sleep(0.5)
     except KeyboardInterrupt:
-        running = False
         raise
+    finally:
+        running = False

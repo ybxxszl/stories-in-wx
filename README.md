@@ -71,13 +71,13 @@
 - **一键全流程** — 发现账号 → 提取密钥 → 解密数据库 → 浏览聊天 → 恢复媒体 → 转码语音 → 多格式导出，全部在 Web 控制台内闭环，无需拼装零散脚本。
 - **聊天 + 朋友圈双线备份** — 除了聊天记录，还会解密并解析朋友圈数据库 `sns.db`，把动态、点赞评论、图片视频一起归档。
 - **适配微信 4.x 真实结构** — 支持多账号、多盘符、`message_*.db` 多分片与 `media_*.db` 资源库；按文件签名建立分片索引，按会话精准定位。
-- **8 种导出格式** — JSON / HTML / TXT / CSV / Markdown / TOML / SQLite / XLSX，媒体与语音引用全格式支持，可打包 ZIP。
+- **10 种导出格式** — JSON / HTML / DOCX / PDF / TXT / CSV / XLSX / Markdown / TOML / SQLite，全部支持媒体与语音引用（DOCX / PDF 内嵌图片，语音以附件标注），可打包 ZIP。
 - **语音直出 WAV** — 微信语音（SILK）默认由纯 Python 的 [pilk](https://pypi.org/project/pilk/) 解码，配合标准库封装为 WAV，**无需 ffmpeg 或任何外部二进制**。
 - **朋友圈媒体独立解密** — 朋友圈图片/视频走 CDN 拉取 + **纯 Python ISAAC64 流解密**，同样零外部依赖；支持实况照片、评论表情与评论图。
 - **聊天统计** — 总消息量、类型分布、月度趋势、活跃度与私聊发送者排行，跨分片聚合，秒级出结果。
 - **流式处理，不炸内存** — SQLCipher 4 逐页 4KB 流式解密；导出链路 K 路归并 + 增量写入，万级消息导出内存占用保持低位。
 - **两级缓存，重跑秒回** — 密钥按 salt 索引缓存（DPAPI 加密），解密产物按 `mtime + size + key` 命中缓存；源库未变时直接复用。
-- **AI 可直接接管** — 内置 MCP Server（stdio + JSON-RPC 2.0），11 个工具（6 聊天 + 5 朋友圈）供任意 MCP 客户端检索与导出聊天记录。
+- **AI 可直接接管** — 内置 MCP Server（stdio + JSON-RPC 2.0），16 个工具（6 聊天 + 5 朋友圈 + 5 群成员/全库搜索/群聊日报）供任意 MCP 客户端检索与导出聊天记录。
 - **自动增量刷新** — 可选开启，微信在线时按设定间隔自动重新解密变更的数据库。
 - **完全本地运行** — Web 控制台仅监听 `127.0.0.1`，核心流程不上传任何数据到第三方服务器。
 
@@ -143,9 +143,9 @@ Linux 不走外部 ptrace（微信 4.1.2x 内置的 Chromium crashpad 会自己 
 
 ### 方式一：下载 Release（推荐）
 
-1. 打开 [Releases](https://github.com/ImUpXuu/SIWX/releases)。
+1. 打开 [Releases](https://github.com/ybxxszl/stories-in-wx/releases)。
 2. 下载对应平台产物：
-   - Windows：`stories-in-wx-v*-windows-x64.exe`
+   - Windows：`StoriesInWX-v*-windows-x64-setup.exe`（免管理员一键安装）或 `StoriesInWX-v*-windows-x64-portable.zip`（绿色便携）
    - macOS：`stories-in-wx-v*-macos.dmg`（仅 Apple Silicon）
 3. 双击运行，程序会自动打开浏览器进入 Web 控制台。
 4. 按引导页完成：欢迎检查 → 选择账号 → 提取密钥并解密。
@@ -156,8 +156,8 @@ Linux 不走外部 ptrace（微信 4.1.2x 内置的 Chromium crashpad 会自己 
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/ImUpXuu/SIWX.git
-cd SIWX
+git clone https://github.com/ybxxszl/stories-in-wx.git
+cd stories-in-wx
 
 # 2. 安装依赖（Python 3.10+）
 pip install -r requirements.txt
@@ -201,20 +201,26 @@ python run.py backup [--mode full|selective]  # 加密备份导出 .siwxpack（�
 
 ### 功能页面
 
-左侧菜单共 8 个页面，与界面顺序一致：
+左侧菜单共 14 个页面，与界面顺序一致：
 
 | 页面       | 说明                                       |
 | -------- | ---------------------------------------- |
-| 🧭 引导设置  | 首次使用的分步引导，可随时重新运行                        |
-| 💬 聊天查看  | 浏览会话列表，分页查看消息，预览图片、表情、头像、语音，支持复制与多选      |
-| 🌐 朋友圈   | 浏览解密后的朋友圈动态，搜索、筛选发布者，查看图片/视频/实况照片，导出     |
-| 📊 聊天统计  | 总消息量、类型分布、月度趋势、活跃度与私聊发送者排行               |
-| 📦 导出     | 多选会话批量导出，勾选是否导出媒体 / 语音，可打包 ZIP           |
-| 🔌 MCP    | 生成 AI 客户端接入配置，管理各工具开关，查看调用日志             |
-| 📋 日志     | 查看任务进度、错误栈、运行日志，支持脱敏导出                   |
+| 💬 聊天查看  | 浏览会话列表，分页查看消息，预览图片、表情、头像、语音，支持复制、多选、全库搜索与实时提醒 |
+| 👥 通讯录   | 按好友 / 群聊 / 公众号 / 服务号 / 曾经的好友 / 黑名单分类，支持被删/拒收监测与好友变动时间轴 |
+| 🌐 朋友圈   | 浏览解密后的朋友圈动态，搜索、筛选发布者，查看图片/视频/实况照片，支持永久留档与导出 |
+| ⭐ 收藏    | 浏览微信收藏（含收藏笔记内嵌原图），分类筛选与 Markdown / HTML / JSON 导出 |
+| 📊 统计与年报 | 聊天统计与电影级年度报告，支持图片集 ZIP 与离线 HTML 年报导出 |
+| 💳 消费账本  | 解析本地微信支付账单与交易明细，收支概览、月度趋势、商户与分类分析 |
+| ✨ AI 助手  | 接入本机 CLI / 自定义 API，构建长期记忆档案与数字总档案 |
+| 📰 群聊日报  | 三栏群聊日报工作台，多套版式长图 / HTML / Markdown 导出与定时归档 |
+| 📦 导出     | 多选会话与朋友圈批量导出，支持 10 种格式，勾选是否导出媒体 / 语音，可打包 ZIP |
+| 🔐 加密备份  | 导出与恢复加密备份 `.siwxpack` |
+| ☁️ 云端同步  | 本地云盘 / rclone 增量备份与 AES-256 数据库保险箱 |
+| 🔌 Agent 接入 | 微信机器人 / Reader Skill / MCP 三模式接入中心，管理各工具开关，查看调用日志 |
+| 📋 日志     | 查看任务进度、错误栈、运行日志，支持脱敏导出 |
 | ⚙️ 设置     | 版本更新、日志模式、**环境信息**、缓存状态、**自动刷新数据库**、清除缓存 |
 
-侧栏还有两个常驻入口：**⚖ 免责声明**（随时重看）与 **☾ 主题切换**（明暗主题）。首次启动会强制确认一次免责声明。
+侧栏还有两个常驻入口：**⚖ 免责声明**（随时重看）与 **☾ 主题切换**（明暗主题）。首次启动会强制确认一次免责声明并进入全屏分步引导向导（不在左侧菜单内）。
 
 > 若安装了插件，插件页会排在上述内置页面之后，样式与高亮完全一致。
 
@@ -236,7 +242,7 @@ python run.py backup [--mode full|selective]  # 加密备份导出 .siwxpack（�
 | 评论与点赞   | 完整解析；评论里的表情与图片会内联渲染                                 |
 | 卡片类动态   | 链接 / 音乐 / 视频号 / 直播 / 笔记 五类，按 XML 实际字段还原              |
 | 详情与灯箱   | 单条详情不截断评论；图片灯箱支持视频播放，`Esc` 逐层关闭                     |
-| 导出      | JSON / Markdown / TXT / HTML 四种格式，可选是否一并导出媒体        |
+| 导出      | JSON / Markdown / TXT / HTML / DOCX / PDF 六种格式，可选是否一并导出媒体        |
 
 ### 数据从哪来
 
@@ -260,24 +266,26 @@ python run.py backup [--mode full|selective]  # 加密备份导出 .siwxpack（�
 
 SIWX 的导出目标是：**既适合人阅读，也适合机器继续处理**。
 
-### 聊天记录（8 种格式）
+### 聊天记录（10 种格式）
 
 | 格式       | 适合用途                         |
 | -------- | ---------------------------- |
 | JSON     | 保留结构化字段，适合程序处理、二次开发、AI 管道    |
 | HTML     | 自包含聊天查看页，适合长期归档和直接阅读         |
+| DOCX     | 标准 Word 文档，按日期分组、内嵌图片、引用卡片与自动页码    |
+| PDF      | A4 专版中文矢量文档，内嵌图片与小黄脸，适合打印与分享     |
 | TXT      | 最朴素的纯文本备份，方便全文搜索             |
 | CSV      | Excel、Numbers、WPS、数据库工具都容易打开 |
+| XLSX     | 直接作为 Excel 工作簿查看和筛选          |
 | Markdown | 写作、笔记、知识库沉淀友好，按日期组织          |
 | TOML     | 配置风格结构化文本，适合可读性强的归档          |
 | SQLite   | 适合 SQL 查询、统计分析、长期结构化保存       |
-| XLSX     | 直接作为 Excel 工作簿查看和筛选          |
 
-**8 种格式全部支持媒体与语音引用**：勾选后，图片以文件路径/`mediaFile` 字段落盘引用，语音会转成 WAV 一并输出（转码失败则保留原始 `.silk` 并在导出结果中说明）。
+**10 种格式全部支持媒体与语音引用**：勾选后，图片以文件路径/`mediaFile` 字段落盘引用（DOCX / PDF 直接内嵌图片），语音会转成 WAV 一并输出（DOCX / PDF 以附件标注，转码失败则保留原始 `.silk` 并在导出结果中说明）。
 
-### 朋友圈（4 种格式）
+### 朋友圈（6 种格式）
 
-朋友圈数据形状与聊天不同，因此走独立的导出模块，支持 **JSON / Markdown / TXT / HTML**，可按关键词、发布者、时间范围过滤，并可选是否一并导出媒体（图片 / 视频 / 实况照片）。详见[朋友圈](#朋友圈)一节。
+朋友圈数据形状与聊天不同，因此走独立的导出模块，支持 **JSON / Markdown / TXT / HTML / DOCX / PDF**，可按关键词、发布者、时间范围过滤，并可选是否一并导出媒体（图片 / 视频 / 实况照片）。详见[朋友圈](#朋友圈)一节。
 
 ### 媒体与语音导出说明
 
@@ -303,7 +311,7 @@ SIWX 的导出目标是：**既适合人阅读，也适合机器继续处理**�
 }
 ```
 
-当前提供 **11 个 MCP 工具**（可在 MCP 页面按需禁用）：
+当前提供 **16 个 MCP 工具**（可在 MCP 页面按需禁用）：
 
 | 工具 | 作用 |
 | ----------------- | ------------- |
@@ -317,7 +325,12 @@ SIWX 的导出目标是：**既适合人阅读，也适合机器继续处理**�
 | `get_sns_timeline` | 读取朋友圈时间线（支持关键词/发布者/时间范围过滤） |
 | `get_sns_detail` | 读取单条朋友圈动态详情（完整评论点赞） |
 | `get_sns_friends` | 按发布者聚合朋友圈动态 |
-| `export_sns` | 导出朋友圈（json/markdown/txt/html，可选媒体） |
+| `export_sns` | 导出朋友圈（json/markdown/txt/html/docx/pdf，可选媒体） |
+| `get_group_members` | 查询指定群聊的成员名单（群昵称、备注、微信号、身份与本群发言数） |
+| `search_all_messages` | 全库跨会话全文搜索（联合本地离线语音转写文本） |
+| `list_daily_reports` | 列出某账号已生成的 AI 群聊日报历史 |
+| `get_daily_report` | 读取指定群聊日报的完整结构化内容与 Markdown 全文 |
+| `generate_daily_report` | 调用内置 AI 群聊日报引擎为指定群聊生成并保存日报 |
 
 于是你可以问 AI：
 
@@ -375,10 +388,10 @@ siwx/
 ├─ media.py                # 图片、表情、头像等媒体解析（V0/V1/V2）
 ├─ voice.py                # 语音元数据解析、SILK 读取与 pilk→WAV 转码
 ├─ export_stream.py        # 流式消息解析与导出数据构造
-├─ exporter.py             # JSON/HTML/TXT/CSV/MD/TOML/SQLite/XLSX 导出引擎
+├─ exporter.py             # JSON/HTML/DOCX/PDF/TXT/CSV/MD/TOML/SQLite/XLSX 导出引擎
 ├─ html_template.py        # HTML 导出模板（自包含交互式查看器）
 ├─ stats.py                # 聊天统计（跨分片聚合）
-├─ api_*.py                # Web API：chat / export / settings / mcp / update / plugins / stats / sns
+├─ api_*.py                # Web API：chat / contacts / sns / fav / pay / stats / export / backup / cloud / mcp / update / plugins 等 18 个蓝图
 ├─ server.py               # Flask 应用与任务调度
 ├─ mcp_server.py           # MCP Server，stdio + JSON-RPC 2.0
 ├─ auto_update.py          # 自动更新检测与应用
@@ -400,7 +413,7 @@ siwx/
 └─ ui/                     # Web 控制台（Flask 托管，原生 HTML/CSS/JS + Vue 3）
     ├─ vendor/             # 内置 Vue 3 生产版（本地打包，不依赖 CDN）
     ├─ app.js              # hash 路由 + 页面模块加载器
-    └─ pages/              # chat / sns / stats / export / mcp / logs / settings …
+    └─ pages/              # chat / contacts / sns / fav / stats / pay / ai / daily / export / backup / cloud / mcp / logs / settings
 ```
 
 更深入的原理与模块说明见 [docs/](./docs)。

@@ -1174,7 +1174,7 @@
       const st = latestUpdateState;
       if (!st || !st.remote) return;
       if (!st.update_available) {
-        const url = st.release_url || `https://github.com/${st.repo || '245678000000/stories-in-wx'}/releases/latest`;
+        const url = st.release_url || `https://github.com/${st.repo || 'ybxxszl/stories-in-wx'}/releases/latest`;
         window.open(url, '_blank', 'noopener');
         if (banner) banner.hidden = true;
         return;

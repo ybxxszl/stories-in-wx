@@ -57,8 +57,8 @@ python run.py doctor
 | [module-pool.md](./module-pool.md) | `pool.py` | 多进程解密池 + 输出缓存清单 |
 | [module-media.md](./module-media.md) | `media.py` | 媒体解密（V0/V1/V2 + wxgf 转码 + 三级图片源） |
 | [module-server.md](./module-server.md) | `server.py` | Flask Web 控制台 + 任务槽 + 日志流 |
-| [module-exporter.md](./module-exporter.md) | `exporter.py` | 多格式导出引擎（8 种格式 + 多选会话批量导出） |
-| [module-mcp.md](./module-mcp.md) | `mcp_server.py` + `api_mcp.py` | MCP 服务器（stdio, JSON-RPC 2.0, 11 个工具） + 配置 API |
+| [module-exporter.md](./module-exporter.md) | `exporter.py` | 多格式导出引擎（10 种格式 + 多选会话批量导出） |
+| [module-mcp.md](./module-mcp.md) | `mcp_server.py` + `api_mcp.py` | MCP 服务器（stdio, JSON-RPC 2.0, 16 个工具） + 配置 API |
 | [module-sns.md](./module-sns.md) | `sns.py` + `sns_cdn.py` + `sns_isaac64.py` + `sns_export.py` | **朋友圈**：XML 解析、CDN 媒体获取、ISAAC64 解密、多格式导出 |
 
 ### 扩展与插件
@@ -139,7 +139,7 @@ stories-in-wx-py/
 ├── exports/                # 导出产物（运行后生成）
 │
 └── siwx/                   # 核心包
-    ├── __init__.py         # __version__ = "5.6.0"（版本唯一来源）
+    ├── __init__.py         # __version__ = "5.13.1"（版本唯一来源）
     ├── cli.py              # argparse 子命令 + 流程编排
     ├── extract.py          # 编排器（全局收割 + 两层缓存）
     ├── sqlcipher.py        # SQLCipher 4 原语 + 流式解密
@@ -153,21 +153,21 @@ stories-in-wx-py/
     ├── voice.py            # 语音元数据 + SILK 读取 + pilk→WAV 转码
     ├── logger.py           # 双模式日志（粗略/详细）+ 脱敏导出
     ├── export_stream.py    # 流式消息解析与导出数据构造
-    ├── exporter.py         # 导出引擎（8 种格式）
+    ├── exporter.py         # 导出引擎（10 种格式）
     ├── html_template.py    # HTML 导出模板
     ├── stats.py            # 聊天统计（跨分片聚合）
     ├── env_info.py         # 环境信息采集（供 bug 报告）
     ├── auto_update.py      # 自动更新检测与应用
     │
     ├── server.py           # Flask 控制台 + 任务槽（_run_job）+ 日志流
-    ├── mcp_server.py       # MCP Server（stdio, JSON-RPC 2.0, 11 个工具）
+    ├── mcp_server.py       # MCP Server（stdio, JSON-RPC 2.0, 16 个工具）
     ├── api_chat.py         # 聊天 API 蓝图（含会话时间轴 / 单会话统计）
     ├── api_export.py       # 导出 API 蓝图
     ├── api_settings.py     # 设置 API 蓝图（含环境信息）
     ├── api_mcp.py          # MCP 配置 API 蓝图
     ├── api_plugins.py      # 插件 API 蓝图
     ├── api_stats.py        # 统计 API 蓝图
-    ├── api_sns.py          # 朋友圈 API 蓝图（11 个端点）
+    ├── api_sns.py          # 朋友圈 API 蓝图（17 个端点）
     ├── api_update.py       # 更新 API 蓝图
     │
     ├── sns.py              # 朋友圈：XML 解析 + snsId 时间还原 + 卡片
@@ -196,13 +196,19 @@ stories-in-wx-py/
         ├── vendor/         # 内置 Vue 3 生产版（不依赖 CDN）
         ├── index.html
         ├── app.css / app.js / common.js / widgets.js
-        └── pages/          # 8 个页面三件套 + 免责声明
-            ├── guide.*     # 引导设置
+        └── pages/          # 14 个页面三件套 + 免责声明
             ├── chat.*      # 聊天查看
+            ├── contacts.*  # 通讯录
             ├── sns.*       # 朋友圈
-            ├── stats.*     # 聊天统计
+            ├── fav.*       # 收藏
+            ├── stats.*     # 统计与年报
+            ├── pay.*       # 消费账本
+            ├── ai.*        # AI 助手
+            ├── daily.*     # 群聊日报
             ├── export.*    # 导出
-            ├── mcp.*       # MCP
+            ├── backup.*    # 加密备份
+            ├── cloud.*     # 云端同步
+            ├── mcp.*       # Agent 接入
             ├── logs.*      # 日志
             ├── settings.*  # 设置
             └── disclaimer.html  # 免责声明（首次启动强制确认）

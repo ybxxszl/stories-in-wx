@@ -18,7 +18,7 @@
 #define AppName "微信记忆 · Stories in WX"
 #define AppShortName "StoriesInWX"
 #define AppPublisher "Stories in WX"
-#define AppURL "https://github.com/245678000000/stories-in-wx"
+#define AppURL "https://github.com/ybxxszl/stories-in-wx"
 #define AppExeName "StoriesInWX.exe"
 #define BackendExeName "siwx-backend.exe"
 #define AppUserModelId "com.storiesinwx.app"

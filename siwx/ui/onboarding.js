@@ -471,7 +471,7 @@ function showExtract() {
         </div>
         <div class="g-nosip-steps">
           <div class="g-nosip-step"><b>① 安全复制临时副本</b>仅克隆临时微信，绝不改动原版 /Applications/WeChat.app，无需关闭 SIP。</div>
-          <div class="g-nosip-step"><b>② 手机扫码登录一次</b>弹出临时微信窗口后扫码登录，软件自动捕获 32 位密钥并验真入库。</div>
+          <div class="g-nosip-step"><b>② 登录一次（进入微信或扫码）</b>弹出临时微信窗口后：显示上次登录账号就直接点绿色「进入微信」，想用手机扫码就点「切换账号」显示二维码；软件自动捕获 32 位密钥并验真入库。</div>
           <div class="g-nosip-step"><b>③ 自动销毁并解密</b>取密完成后立即删除临时副本，之后照常使用官方微信与实时同步。</div>
         </div>
         <div class="g-nosip-env" id="ob-nosip-env">正在检测 macOS 微信与调试环境…</div>

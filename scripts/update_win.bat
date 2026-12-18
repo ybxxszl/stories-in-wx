@@ -26,7 +26,7 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 }
 
-$Repo = "245678000000/stories-in-wx"
+$Repo = "ybxxszl/stories-in-wx"
 $MirrorRaw = "https://raw.gh.1s.fan/$Repo/main/version.json"
 $GithubRaw = "https://raw.githubusercontent.com/$Repo/main/version.json"
 $ScriptDir = [IO.Path]::GetFullPath($env:SIWX_SCRIPT_DIR)

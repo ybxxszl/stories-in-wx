@@ -35,7 +35,7 @@ from siwx import logger as log
 from siwx import paths
 from siwx import validate
 
-GITHUB_REPO = "245678000000/stories-in-wx"
+GITHUB_REPO = "ybxxszl/stories-in-wx"
 RAW_BASE = f"https://raw.gh.1s.fan/{GITHUB_REPO}/main"
 GITHUB_RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main"
 VERSION_URLS = [f"{RAW_BASE}/version.json", f"{GITHUB_RAW_BASE}/version.json"]
@@ -768,7 +768,7 @@ def _replace_macos_app(dmg: Path, ver: str) -> dict:
                 shutil.copyfile(src_bin, tmp_bin)
                 tmp_bin.chmod(0o755)
                 os.rename(tmp_bin, running)
-                launch_cmd = [str(running), "serve"]
+                launch_cmd = [str(running), "--wait-pid", str(os.getpid()), "serve"]
         except Exception as e:
             log.warn("update", f"[install] macOS 替换失败: {type(e).__name__}: {e}")
             return {"ok": False, "message": f"替换失败: {e}"}

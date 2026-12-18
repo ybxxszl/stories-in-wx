@@ -1,6 +1,6 @@
 # module-exporter.py — 流式多格式导出引擎
 
-> **文件**: `siwx/exporter.py` + `siwx/export_stream.py` | **角色**: 聊天记录多格式导出（8 种格式 + 多选会话批量导出）
+> **文件**: `siwx/exporter.py` + `siwx/export_stream.py` | **角色**: 聊天记录多格式导出（10 种格式 + 多选会话批量导出）
 
 ---
 

@@ -1,11 +1,14 @@
 """自动检查更新引擎（后台配置/缓存/忽略版本/API 与仓库源校验）单元测试。"""
 import gc
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from siwx import auto_update, paths, server
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestAutoUpdateChecker(unittest.TestCase):
@@ -21,17 +24,36 @@ class TestAutoUpdateChecker(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_repo_pinned_to_current_repository(self):
-        self.assertEqual(auto_update.GITHUB_REPO, "245678000000/stories-in-wx")
+        self.assertEqual(auto_update.GITHUB_REPO, "ybxxszl/stories-in-wx")
         self.assertTrue(auto_update._manifest_url_allowed(
-            "https://github.com/245678000000/stories-in-wx/releases/download/v5.10.0/stories-in-wx-v5.10.0-macos.dmg"
+            "https://github.com/ybxxszl/stories-in-wx/releases/download/v5.10.0/stories-in-wx-v5.10.0-macos.dmg"
         ))
         self.assertFalse(auto_update._manifest_url_allowed(
             "https://github.com/ImUpXuu/SIWX/releases/download/v5.10.0/x.dmg"
         ))
         self.assertEqual(
             auto_update.release_url_for("5.10.0"),
-            "https://github.com/245678000000/stories-in-wx/releases/tag/v5.10.0",
+            "https://github.com/ybxxszl/stories-in-wx/releases/tag/v5.10.0",
         )
+
+    def test_update_chain_repo_consistent(self):
+        """更新链各处（清单/脚本/安装器/界面）必须与 GITHUB_REPO 指向同一仓库。"""
+        repo = auto_update.GITHUB_REPO
+        self.assertEqual(repo, "ybxxszl/stories-in-wx")
+        manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+        urls = [manifest["sha256"], *manifest["assets"].values(),
+                *manifest["update_scripts"].values()]
+        self.assertTrue(urls)
+        for url in urls:
+            self.assertIn(f"/{repo}/", url)
+            if url.startswith("https://github.com/"):
+                self.assertTrue(auto_update._manifest_url_allowed(url), url)
+        for rel in ("scripts/update_win.bat", "scripts/update_mac.sh",
+                    "scripts/generate_version_json.py", "packaging/installer.iss",
+                    "siwx/ui/pages/settings.html", "siwx/ui/app.js"):
+            text = (ROOT / rel).read_text(encoding="utf-8-sig")
+            self.assertIn(repo, text, rel)
+            self.assertNotIn("245678000000", text, rel)
 
     def test_config_persistence_and_ignore_version(self):
         st0 = auto_update.get_cached_status()
@@ -43,10 +65,10 @@ class TestAutoUpdateChecker(unittest.TestCase):
             "version": "9.9.9",
             "notes": "v9.9.9 测试更新说明",
             "assets": {
-                "windows": "https://github.com/245678000000/stories-in-wx/releases/download/v9.9.9/stories-in-wx-v9.9.9-windows-x64.exe",
-                "macos_dmg": "https://github.com/245678000000/stories-in-wx/releases/download/v9.9.9/stories-in-wx-v9.9.9-macos.dmg",
+                "windows": "https://github.com/ybxxszl/stories-in-wx/releases/download/v9.9.9/stories-in-wx-v9.9.9-windows-x64.exe",
+                "macos_dmg": "https://github.com/ybxxszl/stories-in-wx/releases/download/v9.9.9/stories-in-wx-v9.9.9-macos.dmg",
             },
-            "sha256": "https://github.com/245678000000/stories-in-wx/releases/download/v9.9.9/SHA256SUMS.txt",
+            "sha256": "https://github.com/ybxxszl/stories-in-wx/releases/download/v9.9.9/SHA256SUMS.txt",
         }
         with mock.patch.object(auto_update, "fetch_remote_version", return_value=fake_remote):
             st1 = auto_update.check_now(source="test")
@@ -86,7 +108,7 @@ class TestAutoUpdateChecker(unittest.TestCase):
 
         r_cur = client.get("/api/update/current")
         self.assertEqual(r_cur.status_code, 200)
-        self.assertEqual(r_cur.get_json()["repo"], "245678000000/stories-in-wx")
+        self.assertEqual(r_cur.get_json()["repo"], "ybxxszl/stories-in-wx")
 
         r_st = client.get("/api/update/status")
         self.assertEqual(r_st.status_code, 200)
@@ -102,9 +124,9 @@ class TestAutoUpdateChecker(unittest.TestCase):
             "version": "9.8.0",
             "notes": "API 测试新版",
             "assets": {
-                "windows": "https://github.com/245678000000/stories-in-wx/releases/download/v9.8.0/stories-in-wx-v9.8.0-windows-x64.exe",
+                "windows": "https://github.com/ybxxszl/stories-in-wx/releases/download/v9.8.0/stories-in-wx-v9.8.0-windows-x64.exe",
             },
-            "sha256": "https://github.com/245678000000/stories-in-wx/releases/download/v9.8.0/SHA256SUMS.txt",
+            "sha256": "https://github.com/ybxxszl/stories-in-wx/releases/download/v9.8.0/SHA256SUMS.txt",
         }
         with mock.patch.object(auto_update, "fetch_remote_version", return_value=fake_remote):
             r_chk = client.get("/api/update/check")

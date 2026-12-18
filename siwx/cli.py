@@ -149,9 +149,9 @@ def cmd_serve(args) -> int:
         port = getattr(args, "port", None)
         return run_desktop_server(host or "127.0.0.1", port=port)
     port = getattr(args, "port", None) or 8787
-    run_server(host or "127.0.0.1", port, open_browser=not args.no_open,
-               trust_lan=bool(getattr(args, "trust_lan", False)))
-    return 0
+    rc = run_server(host or "127.0.0.1", port, open_browser=not args.no_open,
+                    trust_lan=bool(getattr(args, "trust_lan", False)))
+    return int(rc or 0)
 
 
 def cmd_mcp(_args) -> int:

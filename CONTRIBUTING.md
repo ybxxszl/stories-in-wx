@@ -27,8 +27,8 @@
 | 依赖 | `pip install -r requirements.txt` |
 
 ```bash
-git clone https://github.com/ImUpXuu/SIWX.git
-cd SIWX
+git clone https://github.com/ybxxszl/stories-in-wx.git
+cd stories-in-wx
 pip install -r requirements.txt
 
 # 启动 Web 控制台（开发时最常用）

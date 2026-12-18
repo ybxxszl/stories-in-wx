@@ -109,6 +109,10 @@ class _FakeSBListener:
         if self._states:
             st = self._states.pop(0)
             self._last_state = st
+            try:
+                _ev._state = st  # 让 fake 的 GetStateFromEvent 读到真实事件状态
+            except Exception:
+                pass
             if self._process is not None:
                 self._process._state = st
             return True
@@ -151,6 +155,57 @@ class _FakeBreakpoint:
 
     def GetNumLocations(self):
         return self._nloc
+
+
+class _FakeAddr:
+    def __init__(self, load):
+        self._load = load
+
+    def IsValid(self):
+        return True
+
+    def GetLoadAddress(self, _target):
+        return self._load
+
+
+class _FakeSymbol:
+    def __init__(self, load):
+        self.addr = _FakeAddr(load)
+
+
+class _FakeSymbolContext:
+    def __init__(self, load):
+        self.symbol = _FakeSymbol(load)
+
+
+class _FakeSymbolContextList:
+    def __init__(self, load=None):
+        self._items = [] if load is None else [_FakeSymbolContext(load)]
+
+    def __len__(self):
+        return len(self._items)
+
+    def __bool__(self):
+        return bool(self._items)
+
+    def GetSize(self):
+        return len(self._items)
+
+    def GetContextAtIndex(self, i):
+        return self._items[i]
+
+
+class _FakeModule:
+    """仅对指定函数名返回符号，模拟符号表回退扫描。"""
+
+    def __init__(self, symbols, load=0x9000):
+        self._symbols = set(symbols)
+        self._load = load
+
+    def FindSymbols(self, fn):
+        if fn in self._symbols:
+            return _FakeSymbolContextList(self._load)
+        return _FakeSymbolContextList()
 
 
 class _FakeTarget:
@@ -252,8 +307,12 @@ def _restore_lldb():
 
 
 def _run_script(pid=12345):
-    """编译并执行渲染出的脚本，返回 stdout（单测中将 150s 等待窗口缩为 0.05s 避免空转）。"""
-    src = _build_lldb_script(pid).replace("deadline = time.time() + 150", "deadline = time.time() + 0.05")
+    """编译并执行渲染出的脚本，返回 stdout（单测中把 150s 登录窗口与 45s 断点解析宽限期都缩为 0.05s 避免空转）。"""
+    src = (
+        _build_lldb_script(pid)
+        .replace("deadline = time.time() + 150", "deadline = time.time() + 0.05")
+        .replace("grace_deadline = time.time() + 45", "grace_deadline = time.time() + 0.05")
+    )
     compile(src, "<macos_lldb_script>", "exec")
     out = io.StringIO()
     with redirect_stdout(out):
@@ -335,6 +394,81 @@ class MacosLldbScriptTest(unittest.TestCase):
         self.assertIn("BP:0", out)
         self.assertIn("FAIL:NoSymbol", out)
         self.assertTrue(target._process.detached)
+
+    def test_early_attach_pending_breakpoints_auto_resolve(self):
+        """回归：免关 SIP 早期 attach（目标只有 WeChat+dyld，断点位置数 0）。
+
+        旧逻辑看到位置数 0 立即 FAIL:NoSymbol 中止，临时微信刚启动就被杀掉，
+        用户根本看不到登录页/二维码。新逻辑先放行进程，等断点随共享库加载
+        自动解析（实测真实 LLDB：模块数 2→846 时 locations 0→3），再正常捕获。
+        """
+        key = bytes.fromhex("00112233445566778899aabbccddeeff1032547698badcfe0123456789abcdef")
+        bps = {
+            "sqlite3_key": _FakeBreakpoint(1, 0),
+            "sqlite3_key_v2": _FakeBreakpoint(2, 0),
+            "CCKeyDerivationPBKDF": _FakeBreakpoint(3, 0),
+        }
+
+        class _ResolvingProcess(_FakeSBProcess):
+            def Continue(self):
+                super().Continue()
+                # 模拟共享库加载后 LLDB 对 pending 断点的自动解析
+                for bp in bps.values():
+                    bp._nloc = 1
+
+        frame = _FakeSBFrame(regs={"rdx": 0x7000, "rcx": 32})
+        thread = _FakeSBThread(bp_id=2, frame=frame)
+        process = _ResolvingProcess([thread], key)
+        target = _FakeTarget(process, bps)
+        _install_fake_lldb([eStateStopped], target)
+
+        out = _run_script()
+        self.assertIn("BP:3", out)
+        self.assertNotIn("FAIL:NoSymbol", out)
+        self.assertIn(f"OK:{key.hex()}", out)
+        self.assertTrue(target._process.detached)
+
+    def test_fallback_address_breakpoint_classified_as_cc(self):
+        """符号回退按地址建的 CC 断点（ID 与按名断点不同）也要走 CC 分支。
+
+        诱饵 KDF（rounds=100）走 CC 分支会打印 HIT:cc 候选并继续等待，
+        而不是被当成 sqlite3_key 静默记录。
+        """
+        key = bytes.fromhex("00112233445566778899aabbccddeeff1032547698badcfe0123456789abcdef")
+        bps = {
+            "sqlite3_key": _FakeBreakpoint(1, 0),
+            "sqlite3_key_v2": _FakeBreakpoint(2, 0),
+            "CCKeyDerivationPBKDF": _FakeBreakpoint(99, 0),
+        }
+        module = _FakeModule({"CCKeyDerivationPBKDF"}, load=0x9000)
+        # fake 的 BreakpointCreateByAddress 返回 ID=100，与按名断点 ID 不同
+        frame = _FakeSBFrame(regs={"x1": 0x7000, "x2": 32, "x6": 100})
+        thread = _FakeSBThread(bp_id=100, frame=frame)
+        process = _FakeSBProcess([thread], key)
+        target = _FakeTarget(process, bps, modules=[module])
+        _install_fake_lldb([eStateStopped], target)
+
+        out = _run_script()
+        self.assertIn("BP:1", out)
+        self.assertIn(f"OK:{key.hex()}", out)
+        self.assertIn("HIT:cc rounds=100", out)
+        self.assertNotIn("FAIL:NoSymbol", out)
+
+    def test_process_exit_during_grace_reports_process_dead(self):
+        """宽限期内临时微信退出/崩溃：报 FAIL:ProcessDead，不误报 NoSymbol。"""
+        bps = {
+            "sqlite3_key": _FakeBreakpoint(1, 0),
+            "sqlite3_key_v2": _FakeBreakpoint(2, 0),
+            "CCKeyDerivationPBKDF": _FakeBreakpoint(99, 0),
+        }
+        process = _FakeSBProcess([], b"")
+        target = _FakeTarget(process, bps)
+        _install_fake_lldb([eStateExited], target)
+
+        out = _run_script()
+        self.assertIn("FAIL:ProcessDead", out)
+        self.assertNotIn("FAIL:NoSymbol", out)
+        self.assertFalse(target._process.detached)
 
     def test_script_passes_listener_to_attach(self):
         """AttachToProcessWithID 首参必须是 listener（issue #3 根因）。

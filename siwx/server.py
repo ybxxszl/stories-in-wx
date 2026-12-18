@@ -76,6 +76,9 @@ def _access_log(response):
 # 局域网访问，Host 形态不可预知）。
 _BOUND = {"host": "127.0.0.1", "trust_lan": False}
 
+# WSGI 线程绑定失败时的错误信息（供 run_server 主循环向用户报错并非零退出）
+_SERVE_STATE = {"error": ""}
+
 
 def _request_hostname() -> str:
     try:
@@ -1609,12 +1612,104 @@ def _serve_wsgi(host: str, port: int) -> None:
     )
 
 
+def _probe_serve_port(host: str, port: int) -> str:
+    """serve 启动前探测目标端口状态，返回 'free' / 'reuse' / 'blocked'。
+
+    - free：端口可绑定，正常启动；
+    - reuse：端口上已有响应正常的 siwx 实例（/api/health 探活通过），直接复用；
+    - blocked：端口被其他程序或已挂起/无响应的旧实例占用，需给出可操作提示，
+      不能再像以前那样等 30 秒后在 WSGI 线程里抛 EADDRINUSE 却让进程挂着。
+    """
+    import socket as _socket
+    probe_host = host if host not in ("0.0.0.0", "::") else "127.0.0.1"
+    try:
+        with _socket.create_connection((probe_host, int(port)), timeout=0.5):
+            pass
+    except ConnectionRefusedError:
+        return "free"
+    except TimeoutError:
+        # 连接超时：本机回环上通常意味着监听进程无响应（挂起/队列满），
+        # 但也可能是防火墙拦截了回环 SYN；再用 bind 确认端口是否真的被占用。
+        try:
+            _fam = _socket.AF_INET6 if ":" in probe_host else _socket.AF_INET
+            with _socket.socket(_fam, _socket.SOCK_STREAM) as _s:
+                _s.bind((probe_host, int(port)))
+            return "free"
+        except OSError:
+            return "blocked"
+    except OSError:
+        return "free"
+    try:
+        from siwx import desktop_win
+        if desktop_win.is_siwx_running_on(probe_host, int(port), timeout=1.0):
+            return "reuse"
+    except Exception:
+        pass
+    return "blocked"
+
+
+def _find_port_owner(port: int) -> tuple:
+    """尽力识别监听指定端口的进程，返回 (pid, 名称, 是否已挂起)。识别失败返回 (None, '', False)。"""
+    pid = None
+    name = ""
+    try:
+        import subprocess as _sp
+        r = _sp.run(["lsof", "-nP", f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-Fpc"],
+                    capture_output=True, text=True, timeout=3)
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("p") and line[1:].isdigit():
+                pid = int(line[1:])
+            elif line.startswith("c") and not name:
+                name = line[1:].strip()
+    except Exception:
+        pid = None
+    if pid:
+        stopped = False
+        try:
+            import psutil
+            stopped = psutil.Process(pid).status() == psutil.STATUS_STOPPED
+        except Exception:
+            pass
+        return pid, name, stopped
+    try:
+        import psutil
+        for c in psutil.net_connections(kind="tcp"):
+            if (c.status == "LISTEN" and c.laddr and c.pid
+                    and int(c.laddr.port) == int(port)):
+                p = psutil.Process(c.pid)
+                return c.pid, p.name(), p.status() == psutil.STATUS_STOPPED
+    except Exception:
+        pass
+    return None, "", False
+
+
+def _port_conflict_message(port: int, alt_port: int) -> str:
+    pid, name, stopped = _find_port_owner(port)
+    if pid:
+        who = f"PID {pid}（{name or '未知进程'}）" + (
+            "，该进程当前处于挂起/暂停状态" if stopped else "")
+        if stopped:
+            act = (f"  · 它很可能是此前被 Ctrl+Z 暂停的旧实例：kill -CONT {pid} 可恢复，"
+                   f"kill {pid} 可结束\n")
+        else:
+            act = (f"  · 如是旧实例残留：结束它（kill {pid}；"
+                   f"Windows 可在任务管理器结束对应 Python 进程）\n")
+    else:
+        who = "占用进程未能识别（可能是其他程序，或旧实例无响应）"
+        act = (f"  · 查看占用：lsof -nP -iTCP:{port} -sTCP:LISTEN\n"
+               f"  · 结束旧进程后重试\n")
+    return (f"启动失败：端口 {port} 已被占用 — {who}。\n"
+            f"{act}"
+            f"  · 或换一个空闲端口启动（例如）：python run.py serve --port {alt_port}")
+
+
 def _start_background_services(host: str, port: int, trust_lan: bool = False) -> threading.Thread:
     """启动全部后台调度（自动同步、定时日报、近实时同步）与静默 WSGI 服务线程。"""
     import logging
 
     _BOUND["host"] = host
     _BOUND["trust_lan"] = bool(trust_lan)
+    _SERVE_STATE["error"] = ""
 
     # 彻底关闭 Flask/werkzeug 所有日志
     logging.getLogger("werkzeug").handlers = []
@@ -1660,7 +1755,13 @@ def _start_background_services(host: str, port: int, trust_lan: bool = False) ->
                     time.sleep(0.5)  # 端口仍被监听 -> 等旧进程退出
             except OSError:
                 break  # 连不上 = 端口已释放
-        _serve_wsgi(host, port)
+        try:
+            _serve_wsgi(host, port)
+        except Exception as e:
+            # 绑定失败（如端口在探测后被抢占）：记录错误供主循环退出并报错，
+            # 不再让异常静默杀死线程后进程仍挂着做"假启动"
+            _SERVE_STATE["error"] = f"{type(e).__name__}: {e}"
+            log.error("server", f"本地服务监听 {host}:{port} 失败: {e}")
 
     server_thread = threading.Thread(target=_run_flask, name="siwx-flask", daemon=True)
     server_thread.start()
@@ -1713,12 +1814,31 @@ def _should_use_interactive_tui() -> bool:
 
 
 def run_server(host="127.0.0.1", port=8787, open_browser=True,
-               trust_lan=False) -> None:
+               trust_lan=False) -> int:
     """serve 模式：交互终端启用 rich TUI 状态栏；原生壳/非 TTY 下静默运行并阻塞主线程。
 
     trust_lan：绑定非回环地址时必须由 CLI 显式确认（审计 S2）——局域网内
-    任何设备都能无凭证触发导出等操作，需用户知情方可开启。"""
+    任何设备都能无凭证触发导出等操作，需用户知情方可开启。
+
+    返回进程退出码：0 正常/已有实例可直接访问；1 端口被占用或监听失败。"""
     url = f"http://{host}:{port}"
+
+    # 启动前先探测端口，避免等 30 秒后在 WSGI 线程里抛 EADDRINUSE 却让进程
+    # 挂着（TUI 状态栏照常显示、但端口实际不可用），也避免留在后台的僵尸进程。
+    probe = _probe_serve_port(host, port)
+    if probe == "reuse":
+        msg = (f"已有 Stories in WX 实例在运行：{url}，无需重复启动。\n"
+               f"  · 如需重启（例如加载刚更新的代码）：先结束占用端口 {port} 的旧进程，再重新运行本命令。")
+        log.info("server", f"端口 {port} 上已有运行中的实例，跳过重复启动: {url}")
+        print(msg)
+        if open_browser:
+            webbrowser.open(url)
+        return 0
+    if probe == "blocked":
+        msg = _port_conflict_message(int(port), int(port) + 1)
+        log.warn("server", f"端口 {port} 被占用，启动中止")
+        print(msg, file=sys.stderr)
+        return 1
 
     if not _should_use_interactive_tui():
         server_thread = _start_background_services(host, port, trust_lan=trust_lan)
@@ -1731,7 +1851,11 @@ def run_server(host="127.0.0.1", port=8787, open_browser=True,
                 server_thread.join(timeout=1.0)
         except KeyboardInterrupt:
             log.info("server", "收到停止信号，正在退出后台服务")
-        return
+            return 0
+        if _SERVE_STATE["error"]:
+            print(f"启动失败：无法监听 {url}（{_SERVE_STATE['error']}）。", file=sys.stderr)
+            return 1
+        return 0
 
     from siwx import media, tui, keystore
 
@@ -1742,7 +1866,7 @@ def run_server(host="127.0.0.1", port=8787, open_browser=True,
     _base_event = media.event
     media.event = lambda msg: (_base_event(msg), tui.log(msg))
 
-    _start_background_services(host, port, trust_lan=trust_lan)
+    server_thread = _start_background_services(host, port, trust_lan=trust_lan)
 
     # URL 打开
     if open_browser:
@@ -1776,5 +1900,12 @@ def run_server(host="127.0.0.1", port=8787, open_browser=True,
                                    f"（状态栏将长期显示 …）: {type(e).__name__}: {e}")
         return d
 
-    # 主线程：常驻状态栏（Ctrl+C 退出）
-    tui.run_live_status(_status_getter, lambda: None)
+    # 主线程：常驻状态栏（Ctrl+C 退出；WSGI 线程绑定失败死亡时也退出）
+    tui.run_live_status(_status_getter, lambda: None,
+                        should_stop=lambda: not server_thread.is_alive())
+    if _SERVE_STATE["error"]:
+        msg = f"启动失败：无法监听 {url}（{_SERVE_STATE['error']}）。"
+        log.error("server", msg)
+        print(msg, file=sys.stderr)
+        return 1
+    return 0

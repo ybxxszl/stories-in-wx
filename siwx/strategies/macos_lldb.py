@@ -221,12 +221,51 @@ def _main():
     bp_cc = target.BreakpointCreateByName("CCKeyDerivationPBKDF")
     n_loc = (bp_key.GetNumLocations() + bp_v2.GetNumLocations()
              + bp_cc.GetNumLocations())
+    # 按名断点与回退按地址创建的断点 ID 不同，统一按"函数类别 -> 断点 ID 集合"识别命中
+    cc_ids = {{bp_cc.GetID()}}
+    v2_ids = {{bp_v2.GetID()}}
+
+    # 断点可能"待解析"（pending）：若 LLDB 在进程刚 exec、dyld 还没把
+    # libsqlite3 / libcommonCrypto 载入时就 attach（此时目标里只有 WeChat + dyld
+    # 两个镜像），按名创建的断点位置数为 0；但 LLDB 会在后续共享库加载时自动
+    # 重解析这些断点（实测模块数 2 → 846 时位置数 0 → 3）。
+    # 旧逻辑在这里看到 0 就立刻 FAIL:NoSymbol 中止，导致"临时微信窗口刚出现就被
+    # 杀掉、永远看不到登录页/二维码"。正确做法是先放行进程，留宽限期等断点解析。
+    ev = lldb.SBEvent()
+    found = False
+    dead = False
+    hits = 0
+    cc_other = 0
+    started = False
+    listener = debugger.GetListener()
+
+    if n_loc == 0:
+        debugger.SetAsync(True)
+        started = True
+        process.Continue()
+        grace_deadline = time.time() + 45
+        while time.time() < grace_deadline:
+            while listener.WaitForEvent(1, ev):
+                if lldb.SBProcess.EventIsProcessEvent(ev):
+                    st = lldb.SBProcess.GetStateFromEvent(ev)
+                    if st in (lldb.eStateExited, lldb.eStateCrashed,
+                              lldb.eStateDetached, lldb.eStateUnloaded):
+                        dead = True
+                        print(f"PROCESS_DEAD:{{st}}")
+                        break
+            if dead:
+                break
+            n_loc = (bp_key.GetNumLocations() + bp_v2.GetNumLocations()
+                     + bp_cc.GetNumLocations())
+            if n_loc > 0:
+                # 断点已随共享库加载自动解析，进入正常等待命中流程
+                break
 
     # Fallback: 扫描各模块符号表按地址建断点
     # (SBModule.FindSymbols 返回 SBSymbolContextList，取 .symbol 才有 .addr)
-    if n_loc == 0:
+    if n_loc == 0 and not dead:
         for mod in target.module_iter():
-            for fn in ["sqlite3_key", "sqlite3_key_v2"]:
+            for fn in ["sqlite3_key", "sqlite3_key_v2", "CCKeyDerivationPBKDF"]:
                 try:
                     sc_list = mod.FindSymbols(fn)
                 except Exception as e:
@@ -244,11 +283,18 @@ def _main():
                     if sa and sa.IsValid():
                         la = sa.GetLoadAddress(target)
                         if la != lldb.LLDB_INVALID_ADDRESS:
-                            target.BreakpointCreateByAddress(la)
+                            fb = target.BreakpointCreateByAddress(la)
                             n_loc += 1
+                            try:
+                                if fn == "CCKeyDerivationPBKDF":
+                                    cc_ids.add(fb.GetID())
+                                elif fn == "sqlite3_key_v2":
+                                    v2_ids.add(fb.GetID())
+                            except Exception:
+                                pass
 
     print(f"BP:{{n_loc}}")
-    if n_loc == 0:
+    if n_loc == 0 and not dead:
         try:
             process.Detach()
         except Exception as e:
@@ -259,16 +305,11 @@ def _main():
 
     # attach 与建断点完成后切异步: Continue() 立即返回，随后必须自己从
     # listener 泵事件，进程状态才会更新（见下方 while 循环注释）。
-    debugger.SetAsync(True)
-    listener = debugger.GetListener()
-    process.Continue()
+    if not started:
+        debugger.SetAsync(True)
+        process.Continue()
 
     deadline = time.time() + 150
-    found = False
-    dead = False
-    hits = 0
-    cc_other = 0
-    ev = lldb.SBEvent()
     while time.time() < deadline and not found and not dead:
         # 关键：脚本是在 lldb 驱动的命令处理器里同步执行的，驱动主循环
         # 不会并发泵事件；若只轮询 GetState()，进程会永远停在 eStateRunning，
@@ -294,7 +335,7 @@ def _main():
             #                          prf, rounds, derivedKey, derivedKeyLen) ---
             # arm64: x1=password x2=passwordLen x6=rounds
             # x86_64: rsi=password rdx=passwordLen, rounds 在栈上 (rsp+8)
-            if thread.GetStopReasonDataAtIndex(0) == bp_cc.GetID():
+            if thread.GetStopReasonDataAtIndex(0) in cc_ids:
                 frame = thread.GetFrameAtIndex(0)
                 pw = _reg(frame, ["x1", "rsi"])
                 plen = _reg(frame, ["x2", "rdx"])
@@ -323,7 +364,7 @@ def _main():
             # 用断点 ID 区分命中了哪个函数，二者参数位不同:
             # sqlite3_key(db, pKey, nKey)         -> pKey=arg2, nKey=arg3
             # sqlite3_key_v2(db, zDb, pKey, nKey) -> pKey=arg3, nKey=arg4
-            is_v2 = (thread.GetStopReasonDataAtIndex(0) == bp_v2.GetID())
+            is_v2 = (thread.GetStopReasonDataAtIndex(0) in v2_ids)
             frame = thread.GetFrameAtIndex(0)
             # x86_64: rdi/rsi/rdx/rcx = arg1/2/3/4; arm64: x0..x3
             if is_v2:
@@ -359,11 +400,14 @@ def _main():
             break
 
     if not found:
-        print(f"FAIL:Timeout hits={{hits}}")
+        if dead:
+            print(f"FAIL:ProcessDead hits={{hits}}")
+        else:
+            print(f"FAIL:Timeout hits={{hits}}")
 
     # Detach（而非 Kill），保留断点现场恢复，让微信继续运行
     try:
-        if process.IsValid():
+        if not dead and process.IsValid():
             process.Detach()
     except Exception as e:
         # 审计 §3.4:267-271：Detach 失败静默会让微信卡在断点暂停
@@ -405,8 +449,12 @@ def _lldb_cmd_prefix(log) -> list:
         return []
 
 
-def _capture_passphrase_via_lldb(pid: int, log, dbg=None) -> str | None:
-    """LLDB breakpoint to capture sqlite3_key passphrase arg, with detailed logging."""
+def _capture_passphrase_via_lldb(pid: int, log, dbg=None, status: dict | None = None) -> str | None:
+    """LLDB breakpoint to capture sqlite3_key passphrase arg, with detailed logging.
+
+    status（可选）用于回传失败原因（如 NoSymbol / Timeout / Attach），方便上层
+    给出可操作的错误提示，而不是把所有失败都归为"没扫码登录"。
+    """
     dbg = dbg or log
     script = _build_lldb_script(pid)
     script_path = None
@@ -417,10 +465,12 @@ def _capture_passphrase_via_lldb(pid: int, log, dbg=None) -> str | None:
             f.write(script)
             script_path = f.name
 
+        # 脚本自身预算：最多 45s 等断点解析（早期 attach / dyld 冷加载）+ 150s 登录窗口，
+        # 进程超时留 25s 余量，避免 Python 侧先于脚本超时强杀丢失诊断输出。
         result = subprocess.run(
             _lldb_cmd_prefix(log)
             + ["lldb", "-b", "-O", f"command script import {script_path}"],
-            capture_output=True, text=True, timeout=180)
+            capture_output=True, text=True, timeout=220)
 
         # Parse and log output（本地补丁：收集全部候选，逐个验证）
         for line in result.stdout.splitlines():
@@ -433,6 +483,8 @@ def _capture_passphrase_via_lldb(pid: int, log, dbg=None) -> str | None:
                 log(f"[macos_lldb] 断点位置数: {line[3:]}")
             elif line.startswith("FAIL:"):
                 log(f"[macos_lldb] LLDB: {line}")
+                if status is not None and not status.get("fail"):
+                    status["fail"] = line[5:].strip()
             elif line.startswith("SYM:"):
                 log(f"[macos_lldb] symbol: {line[4:]}")
             elif line.startswith("SYMERR:"):
@@ -454,9 +506,13 @@ def _capture_passphrase_via_lldb(pid: int, log, dbg=None) -> str | None:
             if err:
                 log(f"[macos_lldb] stderr: {err}")
     except subprocess.TimeoutExpired:
-        log("[macos_lldb] error: LLDB timeout (90s)")
+        log("[macos_lldb] error: LLDB timeout (220s)")
+        if status is not None and not status.get("fail"):
+            status["fail"] = "TimeoutProcess"
     except Exception as e:
         log(f"[macos_lldb] error: {e}")
+        if status is not None and not status.get("fail"):
+            status["fail"] = f"Exception:{type(e).__name__}"
     finally:
         # 审计核查 agent-2 B4：os.unlink 原在 subprocess.run 之后，超时异常
         # 直接抛出导致临时脚本残留；try/finally 保证任何路径都清理。

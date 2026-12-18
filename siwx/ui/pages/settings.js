@@ -679,7 +679,7 @@ function bindDsManual() {
     nosipBtn.classList.remove('hidden');
     nosipBtn.addEventListener('click', async () => {
       if (dsRunning) return;
-      if (!window.confirm('将克隆一份临时微信副本（不动原版微信）供扫码登录一次以自动抓密，完成后自动销毁副本。确认开始吗？')) return;
+      if (!window.confirm('将克隆一份临时微信副本（不动原版微信）。在弹出的临时微信里点「进入微信」或「切换账号」扫码登录一次即可自动抓密，完成后自动销毁副本。确认开始吗？')) return;
       dsRunning = true;
       const runBox = el('s-ds-run'), logBox = el('s-ds-log'), resBox = el('s-ds-result'), bar = el('s-ds-bar');
       runBox.hidden = false; logBox.innerHTML = ''; resBox.innerHTML = ''; bar.style.width = '10%';

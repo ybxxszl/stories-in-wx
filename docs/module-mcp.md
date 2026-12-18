@@ -6,7 +6,7 @@
 
 ## 职责
 
-1. **MCP 服务器**（`mcp_server.py`）：stdio 传输的 JSON-RPC 2.0 服务器，实现 MCP 2024-11-05 规范，提供 **11 个工具**（6 聊天 + 5 朋友圈）供 AI 客户端（Claude Desktop / ZCode 等）调用
+1. **MCP 服务器**（`mcp_server.py`）：stdio 传输的 JSON-RPC 2.0 服务器，实现 MCP 2024-11-05 规范，提供 **16 个工具**（6 聊天 + 5 朋友圈 + 5 群成员/全库搜索/群聊日报）供 AI 客户端（Claude Desktop / ZCode 等）调用
 2. **配置 API**（`api_mcp.py`）：Web 控制台 MCP 页的后端，提供工具开关读写 + 客户端配置生成
 
 ---

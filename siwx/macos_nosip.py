@@ -414,17 +414,42 @@ def run_nosip_capture(
         if _cancelled():
             raise RuntimeError("用户已取消取密任务")
 
-        # 步骤 5：挂接 LLDB 等待用户扫码登录
-        _prog(58, "请在弹出的临时微信窗口中手机扫码登录（登录成功后几秒自动捕获）")
+        # 步骤 5：挂接 LLDB 等待用户登录
+        _prog(58, "请在弹出的临时微信窗口中完成登录（点「进入微信」或「切换账号」扫码；窗口约需 10~40 秒弹出，请稍候）")
         log_fn("=" * 56)
-        log_fn("[nosip] 5/6 LLDB 已就绪！请在弹出的临时微信窗口中扫码登录（150 秒内）")
-        log_fn("[nosip]     登录成功后几秒内会自动捕获密钥、关闭临时副本并开始解密！")
+        log_fn("[nosip] 5/6 请在弹出的临时微信窗口中完成登录（窗口约需 10~40 秒弹出，150 秒内完成）：")
+        log_fn("[nosip]      · 窗口显示上次登录账号时，直接点绿色「进入微信」即可（同样触发密钥捕获）")
+        log_fn("[nosip]      · 想用手机扫码时，点左下「切换账号」显示二维码后扫码")
+        log_fn("[nosip]      · 登录成功后几秒内会自动捕获密钥、关闭临时副本并开始解密！")
         log_fn("=" * 56)
 
-        candidates = macos_lldb._capture_passphrase_via_lldb(proc.pid, log_fn, dbg_fn)
+        lldb_status: dict = {}
+        candidates = macos_lldb._capture_passphrase_via_lldb(
+            proc.pid, log_fn, dbg_fn, status=lldb_status
+        )
         if not candidates:
+            fail = str(lldb_status.get("fail") or "")
+            if fail.startswith("NoSymbol"):
+                raise RuntimeError(
+                    "LLDB 未能解析注入的断点符号（临时微信副本动态库尚未加载完成，或系统调试工具异常）。"
+                    "请重试一次；若反复出现，请先运行 xcode-select --install 确认命令行调试工具完整。"
+                )
+            if fail.startswith("Attach"):
+                raise RuntimeError(
+                    f"LLDB 无法附加到临时微信副本（{fail[:120]}）。请确认本机允许调试后重试。"
+                )
+            if fail.startswith("ProcessDead"):
+                raise RuntimeError(
+                    "临时微信副本在捕获密钥前已退出或崩溃。请重试一次；"
+                    "若仍失败，请确认本机微信版本为 4.1.8+ 且能正常登录。"
+                )
+            if fail.startswith("ScriptError") or fail.startswith("Exception"):
+                raise RuntimeError(
+                    f"LLDB 捕获脚本执行失败（{fail[:120]}）。请查看「日志」页的 [macos_lldb] 行或重试。"
+                )
             raise RuntimeError(
-                "在等待窗口内未捕获到密钥。请确认已在弹出的临时微信窗口中完成了扫码登录，且微信版本为 4.1.8+。"
+                "在等待窗口内未捕获到密钥。请确认已在弹出的临时微信窗口中完成登录"
+                "（显示上次登录账号时点「进入微信」，需要手机扫码时点「切换账号」），且微信版本为 4.1.8+。"
             )
 
         _prog(78, f"已捕获 {len(candidates)} 组候选密钥，正在 PBKDF2 派生并逐库验真")
